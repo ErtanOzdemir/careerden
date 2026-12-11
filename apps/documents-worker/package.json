@@ -19,12 +19,12 @@
     "bullmq": "^5.64.1",
     "dotenv": "^18.0.10",
     "knex": "^3.3.0",
-    "playwright": "1.65.1",
+    "playwright": "1.65.2",
     "zod": "^4.6.6"
   },
   "devDependencies": {
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   }
 }

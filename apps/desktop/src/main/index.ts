@@ -412,6 +412,7 @@ async function initializeDesktopRuntime(): Promise<void> {
       createProvider: (selection) =>
         createAiProvider(catalog ? catalog.withModels(selection) : selection),
       logger,
+      ...(catalog ? { getModelCatalog: () => catalog.current() } : {}),
     });
   }
   // Only the local edition offers the debug logging setting.
@@ -626,7 +627,7 @@ async function stopDesktopRuntime(): Promise<void> {
 function createAiModelCatalogManager(updateRepository: string | undefined): AiModelCatalogManager {
   const cachePath = join(app.getPath("userData"), "ai-models-cache.json");
   const catalogUrl = updateRepository
-    ? `https://raw.githubusercontent.com/${updateRepository}/HEAD/apps/desktop/ai-models.json`
+    ? `https://raw.githubusercontent.com/${updateRepository}/HEAD/apps/desktop/ai-models-v2.json`
     : undefined;
 
   return new AiModelCatalogManager({

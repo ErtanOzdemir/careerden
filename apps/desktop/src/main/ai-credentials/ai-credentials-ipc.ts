@@ -1,8 +1,13 @@
 import { z } from "zod";
+import {
+  embeddedAiModelCatalog,
+  isOfferedAiModel,
+  type ResolvedAiModelCatalog,
+} from "@careerden/contracts";
 import { AiProviderError } from "@careerden/domain";
 import type { AiProvider, AiProviderErrorCategory } from "@careerden/domain";
 import { aiProviderNames, createAiProvider } from "@careerden/infrastructure";
-import type { AiProviderSelection } from "@careerden/infrastructure";
+import type { AiProviderName, AiProviderSelection } from "@careerden/infrastructure";
 import { redactKnownSecrets } from "@careerden/infrastructure/logging";
 import type { AiCredentialsStatus, AiCredentialsStore } from "./ai-credentials-store.js";
 
@@ -12,6 +17,7 @@ export const aiCredentialsIpcChannels = {
   remove: "ai-credentials-remove",
   setActive: "ai-credentials-set-active",
   test: "ai-credentials-test",
+  getModels: "ai-credentials-get-models",
 } as const;
 
 const providerSchema = z.enum(aiProviderNames);
@@ -26,6 +32,12 @@ const testInputSchema = saveInputSchema;
 
 export type AiCredentialsTestResult =
   { ok: true } | { ok: false; message: string; category?: AiProviderErrorCategory };
+
+// The models the settings page offers per provider, from the remote catalog.
+export type AiModelChoices = Record<
+  AiProviderName,
+  { recommended: string; choices: Array<{ id: string; label: string }> }
+>;
 
 // A saved status, plus a note when the provider could not confirm the key but it may still work.
 export type AiCredentialsSaveResult = AiCredentialsStatus & { warning?: string };
@@ -63,9 +75,20 @@ export function registerAiCredentialsIpc(
     createProvider?: (selection: AiProviderSelection) => AiProvider;
     testTimeoutMs?: number;
     logger?: AiCredentialsLogger;
+    // The current model catalog. Without it, any well-formed model id is accepted.
+    getModelCatalog?: () => ResolvedAiModelCatalog;
   } = {},
 ): void {
   const logger = options.logger ?? consoleLogger;
+  // Models come from a list, so a mistyped id never reaches the provider. A model saved before
+  // the list existed, or since dropped from it, stays usable until the user picks another.
+  const checkModel = async (provider: AiProviderName, model: string | undefined) => {
+    const catalog = options.getModelCatalog?.();
+    if (!model || !catalog || isOfferedAiModel(catalog, provider, model)) return;
+    const saved = (await store.getStatus()).providers.find((entry) => entry.provider === provider);
+    if (saved?.model === model) return;
+    throw new Error("Choose a model from the list.");
+  };
   const changed = async (work: Promise<void>): Promise<AiCredentialsStatus> => {
     await work;
     options.onChanged?.();
@@ -73,10 +96,20 @@ export function registerAiCredentialsIpc(
   };
 
   registry.register(aiCredentialsIpcChannels.getStatus, () => store.getStatus());
+  registry.register(aiCredentialsIpcChannels.getModels, () => {
+    const catalog = options.getModelCatalog?.() ?? embeddedAiModelCatalog;
+    return Object.fromEntries(
+      aiProviderNames.map((provider) => {
+        const { recommended, choices } = catalog.providers[provider];
+        return [provider, { recommended, choices }];
+      }),
+    ) as AiModelChoices;
+  });
   // Sends one small request before saving so a mistyped or revoked key is reported right away
   // instead of surfacing later as a failed analysis.
   registry.register(aiCredentialsIpcChannels.save, async (_event, input) => {
     const parsed = saveInputSchema.parse(input);
+    await checkModel(parsed.provider, parsed.model);
     const apiKey = parsed.apiKey ?? (await store.apiKeyFor(parsed.provider));
     const validation =
       apiKey && (await store.getStatus()).encryptionAvailable
@@ -104,6 +137,7 @@ export function registerAiCredentialsIpc(
   );
   registry.register(aiCredentialsIpcChannels.test, async (_event, input) => {
     const parsed = testInputSchema.parse(input);
+    await checkModel(parsed.provider, parsed.model);
     const stored = (await store.currentSelection()) ?? undefined;
     const apiKey =
       parsed.apiKey ?? (stored?.provider === parsed.provider ? stored.apiKey : undefined);

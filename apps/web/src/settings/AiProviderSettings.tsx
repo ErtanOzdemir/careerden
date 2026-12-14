@@ -9,50 +9,21 @@ import { AiProviderLogo } from "./AiProviderLogo.js";
 
 export const aiProviderPath = "/ai-provider";
 
-const providers: Array<{
-  id: AiProviderName;
-  label: string;
-  defaultModel: string;
-  keysUrl: string;
-  // Shown under the model field when the provider needs guidance on choosing one.
-  modelHint?: { text: string; linkLabel: string; url: string };
-}> = [
-  {
-    id: "openai",
-    label: "OpenAI",
-    defaultModel: embeddedAiModelCatalog.providers.openai.recommended,
-    keysUrl: "https://platform.openai.com/api-keys",
-  },
-  {
-    id: "anthropic",
-    label: "Anthropic",
-    defaultModel: embeddedAiModelCatalog.providers.anthropic.recommended,
-    keysUrl: "https://console.anthropic.com/settings/keys",
-  },
-  {
-    id: "gemini",
-    label: "Google Gemini",
-    defaultModel: embeddedAiModelCatalog.providers.gemini.recommended,
-    keysUrl: "https://aistudio.google.com/apikey",
-  },
-  {
-    id: "deepseek",
-    label: "DeepSeek",
-    defaultModel: embeddedAiModelCatalog.providers.deepseek.recommended,
-    keysUrl: "https://platform.deepseek.com/api_keys",
-  },
-  {
-    id: "openrouter",
-    label: "OpenRouter",
-    defaultModel: embeddedAiModelCatalog.providers.openrouter.recommended,
-    keysUrl: "https://openrouter.ai/keys",
-    modelHint: {
-      text: "Enter any OpenRouter model id, such as one ending in :free. Choose a model that supports structured outputs, and note that some free models only work in approved apps.",
-      linkLabel: "Browse models",
-      url: "https://openrouter.ai/models?supported_parameters=structured_outputs",
-    },
-  },
+const providers: Array<{ id: AiProviderName; label: string; keysUrl: string }> = [
+  { id: "openai", label: "OpenAI", keysUrl: "https://platform.openai.com/api-keys" },
+  { id: "anthropic", label: "Anthropic", keysUrl: "https://console.anthropic.com/settings/keys" },
+  { id: "gemini", label: "Google Gemini", keysUrl: "https://aistudio.google.com/apikey" },
+  { id: "deepseek", label: "DeepSeek", keysUrl: "https://platform.deepseek.com/api_keys" },
+  { id: "openrouter", label: "OpenRouter", keysUrl: "https://openrouter.ai/keys" },
 ];
+
+// Shown until the desktop app answers with the current remote catalog.
+const embeddedModelChoices = Object.fromEntries(
+  providers.map(({ id }) => {
+    const { recommended, choices } = embeddedAiModelCatalog.providers[id];
+    return [id, { recommended, choices }];
+  }),
+) as AiModelChoices;
 
 type Feedback = { tone: "success" | "warning" | "error"; message: string } | null;
 
@@ -89,6 +60,7 @@ export function AiProviderPanel({
   const [provider, setProvider] = useState<AiProviderName>("openai");
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState("");
+  const [modelChoices, setModelChoices] = useState<AiModelChoices>(embeddedModelChoices);
   const [busy, setBusy] = useState<"save" | "test" | "remove" | "activate" | null>(null);
   const [feedback, setFeedback] = useState<Feedback>(null);
 
@@ -110,12 +82,30 @@ export function AiProviderPanel({
   }, [bridge]);
 
   useEffect(() => {
+    let active = true;
+    // Without the list the embedded one stays, so a failed read only loses newer models.
+    void bridge.getModels().then(
+      (next) => active && setModelChoices(next),
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [bridge]);
+
+  useEffect(() => {
     if (status) onStatusChange?.(status);
   }, [onStatusChange, status]);
 
   const providerInfo = providers.find((entry) => entry.id === provider) ?? providers[0];
   const saved = status?.providers.find((entry) => entry.provider === provider);
-  const modelHint = providerInfo.modelHint;
+  const providerModels = modelChoices[provider];
+  const recommendedLabel =
+    providerModels.choices.find((choice) => choice.id === providerModels.recommended)?.label ??
+    providerModels.recommended;
+  // A model saved before the list existed, or since removed from it, stays selectable.
+  const unlistedModel =
+    model && !providerModels.choices.some((choice) => choice.id === model) ? model : undefined;
 
   function selectProvider(next: AiProviderName) {
     setProvider(next);
@@ -224,28 +214,25 @@ export function AiProviderPanel({
               <label htmlFor={modelInputId} className="text-sm font-medium text-foreground">
                 Model
               </label>
-              <input
+              <select
                 id={modelInputId}
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
                 value={model}
                 onChange={(event) => setModel(event.target.value)}
-                placeholder={`Default: ${providerInfo.defaultModel}`}
-                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-ring focus:ring-3 focus:ring-ring/20"
-              />
-              {modelHint && (
-                <p className="text-xs text-muted-foreground">
-                  {modelHint.text}{" "}
-                  <button
-                    type="button"
-                    className="text-primary hover:underline"
-                    onClick={() => void window.electronAPI?.openExternal?.(modelHint.url)}
-                  >
-                    {modelHint.linkLabel}
-                  </button>
-                </p>
-              )}
+                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-ring focus:ring-3 focus:ring-ring/20"
+              >
+                <option value="">Recommended ({recommendedLabel})</option>
+                {providerModels.choices.map((choice) => (
+                  <option key={choice.id} value={choice.id}>
+                    {choice.label}
+                  </option>
+                ))}
+                {unlistedModel && (
+                  <option value={unlistedModel}>{unlistedModel} (no longer offered)</option>
+                )}
+              </select>
+              <p className="text-xs text-muted-foreground">
+                Recommended follows Careerden&apos;s pick for {providerInfo.label} as it changes.
+              </p>
             </div>
           </div>
 

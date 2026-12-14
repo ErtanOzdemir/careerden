@@ -74,9 +74,10 @@ pnpm seed:local-profile
 **Settings → Your data** exports everything to a `.careerden` backup (a zip archive), imports one in place of the current data
 (saving a snapshot to the `backups` folder first), and reveals the data folder.
 
-Add an AI provider key on the **AI provider** page to run match analysis. OpenRouter accepts
-any model id, but choose one that supports structured outputs; some free models only work in
-approved apps.
+Add an AI provider key on the **AI provider** page to run match analysis. The model is picked
+from a list that comes from the [AI model catalog](../apps/desktop/README.md#ai-model-catalog);
+add a model there, including an OpenRouter one, only after checking it supports structured
+outputs.
 
 ## Local Services
 

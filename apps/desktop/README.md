@@ -208,24 +208,35 @@ The screen says so when no snapshot exists yet.
 
 ### AI model catalog
 
-Provider model ids are not fixed in a release. [`ai-models.json`](ai-models.json) lists, per
-provider, the recommended model and an ordered fallback list (`schemaVersion` 1, validated by
-`aiModelCatalogSchema` in `@careerden/contracts`). Packaged local builds with
-`DESKTOP_UPDATE_REPOSITORY` read it from the repository's default branch, so a change merged
-there takes effect without a release:
+Provider model ids are not fixed in a release. [`ai-models-v2.json`](ai-models-v2.json) lists,
+per provider, the models offered on the **AI provider** page (`choices`, each an `id` and a
+`label`, in display order), the recommended model, which must be one of them, and an ordered
+fallback list (`schemaVersion` 2, validated by `aiModelCatalogV2Schema` in
+`@careerden/contracts`). Packaged local builds with `DESKTOP_UPDATE_REPOSITORY` read it from the
+repository's default branch, so a change merged there takes effect without a release:
 
 ```text
-https://raw.githubusercontent.com/<owner/repository>/HEAD/apps/desktop/ai-models.json
+https://raw.githubusercontent.com/<owner/repository>/HEAD/apps/desktop/ai-models-v2.json
 ```
 
 The main process fetches it at startup and every hour, caches the last valid copy as
 `userData/ai-models-cache.json`, and otherwise uses the defaults embedded in the build
 (`embeddedAiModelCatalog`). An unreachable or invalid file never replaces a valid catalog, and
-providers missing from the file keep their embedded defaults. A test keeps `ai-models.json`
+providers missing from the file keep their embedded defaults. A test keeps `ai-models-v2.json`
 equal to the embedded defaults, so edit both in the same change and the next release embeds
 what installed apps already fetch.
 
-Each analysis tries the model the user entered on the **AI provider** page, then the
+Apps up to v1.2.x read [`ai-models.json`](ai-models.json) (`schemaVersion` 1) instead. Their
+parser rejects unknown fields, so that file never gets `choices`; a test keeps its recommended
+and fallback models equal to the version 2 file. A cache in version 1 still loads, with the
+embedded choices.
+
+The **AI provider** page offers only the listed models, plus **Recommended**, which saves no
+model and follows the catalog's recommendation as it changes. The main process refuses to save
+or test a model the catalog does not list, except the one already saved for that provider,
+which stays selectable as "no longer offered" until the user picks another.
+
+Each analysis tries the model the user picked on the **AI provider** page, then the
 recommended model, then the fallbacks. When a provider reports that model as not found or
 retired, it retries once with the next model. The model that produced an analysis is stored on
 it as `generatedBy` and appears in the **AI analysis completed** timeline event.

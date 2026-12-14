@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { embeddedAiModelCatalog, resolveAiModelCatalog } from "@careerden/contracts";
 import { AiProviderError } from "@careerden/domain";
 import type { AiProvider, AiProviderErrorCategory } from "@careerden/domain";
 import { aiCredentialsIpcChannels, registerAiCredentialsIpc } from "./ai-credentials-ipc.js";
@@ -26,7 +27,10 @@ describe("registerAiCredentialsIpc", () => {
     await rm(directory, { recursive: true, force: true });
   });
 
-  function register(provider?: AiProvider) {
+  function register(
+    provider?: AiProvider,
+    extra: Partial<Parameters<typeof registerAiCredentialsIpc>[2]> = {},
+  ) {
     const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
     const onChanged = vi.fn();
     const logger = { warn: vi.fn() };
@@ -39,7 +43,13 @@ describe("registerAiCredentialsIpc", () => {
         },
       },
       store,
-      { onChanged, createProvider: createProvider as never, testTimeoutMs: 1_000, logger },
+      {
+        onChanged,
+        createProvider: createProvider as never,
+        testTimeoutMs: 1_000,
+        logger,
+        ...extra,
+      },
     );
     // Like ipcMain.handle, report synchronous handler errors as rejections.
     const invoke = async (channel: string, ...args: unknown[]) =>
@@ -196,6 +206,81 @@ describe("registerAiCredentialsIpc", () => {
       ok: false,
       message: "Your provider account has no balance or quota left.",
       category: "insufficient_quota",
+    });
+  });
+
+  describe("model list", () => {
+    const catalog = resolveAiModelCatalog({
+      schemaVersion: 2,
+      providers: {
+        openai: {
+          recommended: "gpt-6",
+          fallbacks: [],
+          choices: [
+            { id: "gpt-6", label: "GPT-6" },
+            { id: "gpt-6-mini", label: "GPT-6 mini" },
+          ],
+        },
+      },
+    });
+
+    it("answers with each provider's recommended model and choices", async () => {
+      const { invoke } = register(undefined, { getModelCatalog: () => catalog });
+
+      const models = (await invoke(aiCredentialsIpcChannels.getModels)) as Record<string, unknown>;
+
+      expect(models.openai).toEqual({
+        recommended: "gpt-6",
+        choices: [
+          { id: "gpt-6", label: "GPT-6" },
+          { id: "gpt-6-mini", label: "GPT-6 mini" },
+        ],
+      });
+      expect(models.gemini).toEqual({
+        recommended: embeddedAiModelCatalog.providers.gemini.recommended,
+        choices: embeddedAiModelCatalog.providers.gemini.choices,
+      });
+    });
+
+    it("falls back to the embedded list without a catalog", async () => {
+      const { invoke } = register();
+
+      const models = (await invoke(aiCredentialsIpcChannels.getModels)) as Record<string, unknown>;
+
+      expect(models.openai).toMatchObject({
+        recommended: embeddedAiModelCatalog.providers.openai.recommended,
+      });
+    });
+
+    it("refuses to save or test a model that is not offered", async () => {
+      const { invoke, createProvider } = register(undefined, { getModelCatalog: () => catalog });
+
+      for (const channel of [aiCredentialsIpcChannels.save, aiCredentialsIpcChannels.test]) {
+        await expect(
+          invoke(channel, { provider: "openai", apiKey: "sk-key", model: "gpt-6-mni" }),
+        ).rejects.toThrow("Choose a model from the list.");
+      }
+      expect(createProvider).not.toHaveBeenCalled();
+
+      await expect(
+        invoke(aiCredentialsIpcChannels.save, {
+          provider: "openai",
+          apiKey: "sk-key",
+          model: "gpt-6-mini",
+        }),
+      ).resolves.toMatchObject({ providers: [{ provider: "openai", model: "gpt-6-mini" }] });
+    });
+
+    it("still accepts the model already saved for the provider", async () => {
+      await store.save({ provider: "openai", apiKey: "sk-key", model: "gpt-4-legacy" });
+      const { invoke } = register(undefined, { getModelCatalog: () => catalog });
+
+      await expect(
+        invoke(aiCredentialsIpcChannels.save, { provider: "openai", model: "gpt-4-legacy" }),
+      ).resolves.toMatchObject({ providers: [{ provider: "openai", model: "gpt-4-legacy" }] });
+      await expect(
+        invoke(aiCredentialsIpcChannels.save, { provider: "openai", model: "gpt-4-other" }),
+      ).rejects.toThrow("Choose a model from the list.");
     });
   });
 });

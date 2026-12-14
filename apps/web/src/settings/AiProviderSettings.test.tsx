@@ -198,7 +198,7 @@ describe("AiProviderSettings", () => {
       .getAllByRole("option")
       .map((option) => option.textContent);
     expect(options).toEqual([
-      "Recommended (Auto (OpenRouter picks the model))",
+      "Recommended: Auto (OpenRouter picks the model)",
       ...embeddedAiModelCatalog.providers.openrouter.choices.map((choice) => choice.label),
     ]);
 
@@ -231,7 +231,7 @@ describe("AiProviderSettings", () => {
         within(select)
           .getAllByRole("option")
           .map((option) => option.textContent),
-      ).toEqual(["Recommended (GPT-6)", "GPT-6"]),
+      ).toEqual(["Recommended: GPT-6", "GPT-6"]),
     );
   });
 

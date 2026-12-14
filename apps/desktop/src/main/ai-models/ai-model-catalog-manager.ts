@@ -9,7 +9,7 @@ import type { AiProviderSelection } from "@careerden/infrastructure";
 const defaultRefreshIntervalMs = 60 * 60 * 1000;
 
 export interface AiModelCatalogManagerDependencies {
-  /** Fetches the published `ai-models.json`. Absent when no update repository is configured. */
+  /** Fetches the published `ai-models-v2.json`. Absent when no update repository is configured. */
   fetchCatalog?: () => Promise<unknown>;
   readCachedCatalog: () => Promise<unknown | undefined>;
   writeCachedCatalog: (catalog: AiModelCatalog) => Promise<void>;
@@ -44,7 +44,8 @@ export class AiModelCatalogManager {
 
   /** Adds the catalog's recommended and fallback models for the selected provider. */
   withModels(selection: AiProviderSelection): AiProviderSelection {
-    return { ...selection, models: this.catalog.providers[selection.provider] };
+    const { recommended, fallbacks } = this.catalog.providers[selection.provider];
+    return { ...selection, models: { recommended, fallbacks } };
   }
 
   refresh(): Promise<void> {

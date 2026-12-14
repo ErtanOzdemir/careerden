@@ -50,6 +50,12 @@ type AiCredentialsTestResult =
 // Present when the key was saved although the provider could not confirm it.
 type AiCredentialsSaveResult = AiCredentialsStatus & { warning?: string };
 
+// The models offered per provider. The empty model choice means the recommended one.
+type AiModelChoices = Record<
+  AiProviderName,
+  { recommended: string; choices: Array<{ id: string; label: string }> }
+>;
+
 type DesktopLogLevel = "info" | "debug";
 
 interface LocalBackupSummary {
@@ -91,6 +97,7 @@ interface Window {
       remove: (provider: AiProviderName) => Promise<AiCredentialsStatus>;
       setActive: (provider: AiProviderName) => Promise<AiCredentialsStatus>;
       test: (input: AiCredentialsInput) => Promise<AiCredentialsTestResult>;
+      getModels: () => Promise<AiModelChoices>;
     };
     // Present only in the local desktop edition. Exposes the log level, never log contents.
     logging?: {

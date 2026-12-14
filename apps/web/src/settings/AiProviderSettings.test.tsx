@@ -1,6 +1,14 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { embeddedAiModelCatalog } from "@careerden/contracts";
 import { AiProviderSettings } from "./AiProviderSettings";
+
+const embeddedChoices = Object.fromEntries(
+  Object.entries(embeddedAiModelCatalog.providers).map(([provider, models]) => [
+    provider,
+    { recommended: models.recommended, choices: models.choices },
+  ]),
+) as AiModelChoices;
 
 function status(overrides: Partial<AiCredentialsStatus> = {}): AiCredentialsStatus {
   return { encryptionAvailable: true, activeProvider: null, providers: [], ...overrides };
@@ -20,6 +28,7 @@ function installBridge(initial: AiCredentialsStatus) {
       status({ ...initial, activeProvider: provider }),
     ),
     test: vi.fn(async (): Promise<AiCredentialsTestResult> => ({ ok: true })),
+    getModels: vi.fn(async (): Promise<AiModelChoices> => embeddedChoices),
   };
   window.electronAPI = { notifyJobApplicationQueued: vi.fn(), aiCredentials: bridge };
   return bridge;
@@ -176,31 +185,69 @@ describe("AiProviderSettings", () => {
     );
   });
 
-  it("accepts a free-form OpenRouter model id and explains how to choose one", async () => {
+  it("offers the provider's models in a list and saves the chosen one", async () => {
     const bridge = installBridge(status());
     render(<AiProviderSettings />);
-    await waitFor(() => expect(bridge.getStatus).toHaveBeenCalled());
+    await waitFor(() => expect(bridge.getModels).toHaveBeenCalled());
 
     fireEvent.click(screen.getByRole("radio", { name: /openrouter/i }));
-    expect(screen.getByLabelText("Model")).toHaveAttribute(
-      "placeholder",
-      "Default: openrouter/auto",
-    );
-    expect(screen.getByText(/supports structured outputs/)).toBeInTheDocument();
+    const select = screen.getByLabelText("Model");
+    expect(select.tagName).toBe("SELECT");
+    expect(select).toHaveValue("");
+    const options = within(select)
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(options).toEqual([
+      "Recommended (Auto (OpenRouter picks the model))",
+      ...embeddedAiModelCatalog.providers.openrouter.choices.map((choice) => choice.label),
+    ]);
+
     fireEvent.change(screen.getByLabelText("OpenRouter API key"), {
       target: { value: "sk-or-key" },
     });
-    fireEvent.change(screen.getByLabelText("Model"), {
-      target: { value: "thinkingmachines/inkling-small:free" },
-    });
+    fireEvent.change(select, { target: { value: "google/gemini-2.5-flash" } });
     fireEvent.click(screen.getByRole("button", { name: "Save and use" }));
 
     await waitFor(() =>
       expect(bridge.save).toHaveBeenCalledWith({
         provider: "openrouter",
         apiKey: "sk-or-key",
-        model: "thinkingmachines/inkling-small:free",
+        model: "google/gemini-2.5-flash",
       }),
     );
+  });
+
+  it("uses the model list the desktop app fetched", async () => {
+    const bridge = installBridge(status());
+    bridge.getModels.mockResolvedValue({
+      ...embeddedChoices,
+      openai: { recommended: "gpt-6", choices: [{ id: "gpt-6", label: "GPT-6" }] },
+    });
+    render(<AiProviderSettings />);
+
+    const select = screen.getByLabelText("Model");
+    await waitFor(() =>
+      expect(
+        within(select)
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual(["Recommended (GPT-6)", "GPT-6"]),
+    );
+  });
+
+  it("keeps a saved model that is no longer offered selectable", async () => {
+    installBridge(
+      status({
+        activeProvider: "openrouter",
+        providers: [{ provider: "openrouter", model: "vendor/old-model:free", keyHint: "5555" }],
+      }),
+    );
+    render(<AiProviderSettings />);
+
+    const select = screen.getByLabelText("Model");
+    await waitFor(() => expect(select).toHaveValue("vendor/old-model:free"));
+    expect(
+      within(select).getByRole("option", { name: "vendor/old-model:free (no longer offered)" }),
+    ).toBeInTheDocument();
   });
 });

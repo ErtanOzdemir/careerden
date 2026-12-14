@@ -49,12 +49,19 @@ export type AiCredentialsTestResult =
 // Present when the key was saved although the provider could not confirm it.
 export type AiCredentialsSaveResult = AiCredentialsStatus & { warning?: string };
 
+// The models offered per provider. The empty model choice means the recommended one.
+export type AiModelChoices = Record<
+  AiProviderName,
+  { recommended: string; choices: Array<{ id: string; label: string }> }
+>;
+
 export interface AiCredentialsAPI {
   getStatus: () => Promise<AiCredentialsStatus>;
   save: (input: AiCredentialsInput) => Promise<AiCredentialsSaveResult>;
   remove: (provider: AiProviderName) => Promise<AiCredentialsStatus>;
   setActive: (provider: AiProviderName) => Promise<AiCredentialsStatus>;
   test: (input: AiCredentialsInput) => Promise<AiCredentialsTestResult>;
+  getModels: () => Promise<AiModelChoices>;
 }
 
 export type DesktopLogLevel = "info" | "debug";

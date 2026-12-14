@@ -20,6 +20,7 @@ const aiCredentialsChannels = {
   save: "ai-credentials-save",
   setActive: "ai-credentials-set-active",
   test: "ai-credentials-test",
+  getModels: "ai-credentials-get-models",
 };
 
 const logSettingsChannels = {
@@ -79,6 +80,7 @@ if (edition === "local") {
     remove: (provider) => ipcRenderer.invoke(aiCredentialsChannels.remove, provider),
     setActive: (provider) => ipcRenderer.invoke(aiCredentialsChannels.setActive, provider),
     test: (input) => ipcRenderer.invoke(aiCredentialsChannels.test, input),
+    getModels: () => ipcRenderer.invoke(aiCredentialsChannels.getModels),
   };
   // Only the level is exposed; log contents and paths stay in the main process.
   electronAPI.logging = {

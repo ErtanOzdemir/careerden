@@ -220,7 +220,7 @@ export function AiProviderPanel({
                 onChange={(event) => setModel(event.target.value)}
                 className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-ring focus:ring-3 focus:ring-ring/20"
               >
-                <option value="">Recommended ({recommendedLabel})</option>
+                <option value="">Recommended: {recommendedLabel}</option>
                 {providerModels.choices.map((choice) => (
                   <option key={choice.id} value={choice.id}>
                     {choice.label}

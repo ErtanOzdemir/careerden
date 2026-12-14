@@ -264,8 +264,10 @@ review or download.
 - Careerden Unplugged snapshots its data before migrating it. When the app version differs from
   `userData/data/last-opened-version.json`, or migrations are pending, `prepareLocalDatabase`
   copies `data/pglite` and `data/files` to `userData/backups/before-migration-<time>/` while
-  PGlite is closed, keeps the newest three, and refuses to migrate without free space for the
-  copy. The version record is written only after migrations succeed.
+  PGlite is closed, and refuses to migrate without free space for the copy. The version record is
+  written only after migrations succeed. A retry after a failed start reuses the newest snapshot
+  when the data is unchanged, and the newest three are kept by pruning only after a successful
+  start. Standard PostgreSQL folders missing from `data/pglite` are recreated before it opens.
 - PGlite is pinned to the exact `pgliteVersion` exported by `@careerden/infrastructure`, and a test
   fails when a `package.json` drifts from it or uses a range. Never let a tool upgrade PGlite
   automatically: a major release can change the PostgreSQL data format. After opening and

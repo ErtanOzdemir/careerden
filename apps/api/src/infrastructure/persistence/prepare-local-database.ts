@@ -1,11 +1,20 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Knex } from "knex";
-import { createPgliteDb, getPostgresMigrationStatus } from "@careerden/infrastructure";
+import {
+  createPgliteDb,
+  describeErrorForLog,
+  getPostgresMigrationStatus,
+} from "@careerden/infrastructure";
 import type { StructuredLogger } from "@careerden/infrastructure";
 import { readLastOpenedVersion, writeLastOpenedVersion } from "./last-opened-version.js";
 import { openLocalDatabase } from "./local-database-startup.js";
-import { createLocalDataSnapshot, pruneLocalDataSnapshots } from "./local-data-snapshots.js";
+import {
+  createLocalDataSnapshot,
+  findUnchangedLocalDataSnapshot,
+  pruneLocalDataSnapshots,
+} from "./local-data-snapshots.js";
+import { restoreMissingPgliteFolders } from "./pglite-data-folders.js";
 import { recordPgliteEngine } from "./pglite-engine.js";
 
 export const defaultKeptLocalDataSnapshots = 3;
@@ -26,7 +35,11 @@ export interface LocalDataSnapshotPolicy {
 // existing data is first copied to the backups folder whenever this launch may change it: the
 // app version differs from the one that last opened it, or migrations are pending. The copy is
 // taken while the database is closed and before any migration runs. The version is recorded only
-// after the migrations succeed, so a failed upgrade snapshots again on the next attempt.
+// after the migrations succeed, so a failed upgrade comes back to the snapshot on the next attempt:
+// it reuses the newest snapshot when the data has not changed since, and old snapshots are pruned
+// only after a launch succeeds, so repeated failures never delete a good copy.
+// Standard Postgres folders that something outside the app deleted are recreated first, because
+// PostgreSQL will not start without them.
 // Opening and migrating go through openLocalDatabase, so failures there throw
 // LocalDatabaseStartupError for the recovery screen. Once open, the bundled PGlite engine is
 // recorded next to the data, so a future engine upgrade knows which format the data is in.
@@ -36,6 +49,14 @@ export async function prepareLocalDatabase(
   logger?: StructuredLogger,
 ): Promise<{ db: Knex; lastMigration: string | undefined }> {
   const pgliteDir = join(dataDir, "pglite");
+  const restored = await restoreMissingPgliteFolders(pgliteDir);
+  if (restored.length > 0) {
+    logger?.({
+      level: "warn",
+      event: "database.folders_restored",
+      fields: { folders: restored.join(",") },
+    });
+  }
   if (!snapshots) {
     return withRecordedEngine(dataDir, await openLocalDatabase(pgliteDir, undefined, logger), {
       logger,
@@ -45,6 +66,7 @@ export async function prepareLocalDatabase(
   const log = snapshots.log ?? (() => undefined);
   const previous = await readLastOpenedVersion(dataDir);
   let db: Knex | undefined;
+  let snapshotTaken = false;
 
   if (await exists(pgliteDir)) {
     let reason: string | undefined;
@@ -69,24 +91,33 @@ export async function prepareLocalDatabase(
     }
 
     if (reason) {
-      const snapshot = await createLocalDataSnapshot({
+      snapshotTaken = true;
+      const unchanged = await findUnchangedLocalDataSnapshot({
         dataDir,
         backupsDir: snapshots.backupsDir,
         fromVersion: previous?.version,
         toVersion: snapshots.appVersion,
-        reason,
-        ...(snapshots.now ? { now: snapshots.now } : {}),
-        ...(snapshots.freeSpace ? { freeSpace: snapshots.freeSpace } : {}),
       });
-      log(
-        `Created local data snapshot ${snapshot.id} (${snapshot.sizeBytes} bytes) before ` +
-          `migrating because ${reason}`,
-      );
-      const removed = await pruneLocalDataSnapshots({
-        backupsDir: snapshots.backupsDir,
-        keep: snapshots.keep ?? defaultKeptLocalDataSnapshots,
-      });
-      for (const id of removed) log(`Removed old local data snapshot ${id}`);
+      if (unchanged) {
+        log(
+          `Kept local data snapshot ${unchanged}: the data has not changed since it was taken ` +
+            `before migrating because ${reason}`,
+        );
+      } else {
+        const snapshot = await createLocalDataSnapshot({
+          dataDir,
+          backupsDir: snapshots.backupsDir,
+          fromVersion: previous?.version,
+          toVersion: snapshots.appVersion,
+          reason,
+          ...(snapshots.now ? { now: snapshots.now } : {}),
+          ...(snapshots.freeSpace ? { freeSpace: snapshots.freeSpace } : {}),
+        });
+        log(
+          `Created local data snapshot ${snapshot.id} (${snapshot.sizeBytes} bytes) before ` +
+            `migrating because ${reason}`,
+        );
+      }
     }
   }
 
@@ -100,6 +131,22 @@ export async function prepareLocalDatabase(
     } catch (error) {
       await opened.db.destroy();
       throw error;
+    }
+  }
+  if (snapshotTaken) {
+    // Old snapshots only take space, so a launch that opened its data does not fail over them.
+    try {
+      const removed = await pruneLocalDataSnapshots({
+        backupsDir: snapshots.backupsDir,
+        keep: snapshots.keep ?? defaultKeptLocalDataSnapshots,
+      });
+      for (const id of removed) log(`Removed old local data snapshot ${id}`);
+    } catch (error) {
+      logger?.({
+        level: "warn",
+        event: "data_snapshot.prune_failed",
+        fields: describeErrorForLog(error),
+      });
     }
   }
   return opened;

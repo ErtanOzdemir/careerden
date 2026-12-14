@@ -1,6 +1,17 @@
 import type { Dirent } from "node:fs";
-import { cp, lstat, mkdir, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  cp,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  statfs,
+  writeFile,
+} from "node:fs/promises";
+import { join, relative, sep } from "node:path";
 import { lastOpenedVersionFile } from "./last-opened-version.js";
 import { pgliteEngineFile } from "./pglite-engine.js";
 
@@ -151,6 +162,90 @@ export async function pruneLocalDataSnapshots(options: {
     await rm(join(options.backupsDir, name), { recursive: true, force: true });
   }
   return removed;
+}
+
+// The newest pre-migration snapshot when it was taken for the same update and the data has not
+// changed since, so a launch that keeps failing does not copy the same data again on every
+// attempt. A snapshot is a timestamp-preserving copy, so the data is unchanged when every file
+// has the same size and modification time and no file or folder was added or removed.
+export async function findUnchangedLocalDataSnapshot(options: {
+  dataDir: string;
+  backupsDir: string;
+  fromVersion: string | undefined;
+  toVersion: string;
+}): Promise<string | undefined> {
+  let names: string[];
+  try {
+    names = await readdir(options.backupsDir);
+  } catch (error) {
+    if (isNodeError(error, "ENOENT")) return undefined;
+    throw error;
+  }
+  const newest = names
+    .filter((name) => snapshotName.test(name))
+    .sort()
+    .at(-1);
+  if (!newest) return undefined;
+
+  const snapshotDir = join(options.backupsDir, newest);
+  const manifest = await readFile(join(snapshotDir, snapshotManifestFile), "utf8").then(
+    (text) => JSON.parse(text) as Partial<LocalDataSnapshotManifest>,
+    () => undefined,
+  );
+  if (manifest?.fromVersion !== options.fromVersion || manifest?.toVersion !== options.toVersion) {
+    return undefined;
+  }
+
+  const [data, copy] = await Promise.all([
+    snapshotFingerprint(options.dataDir),
+    snapshotFingerprint(snapshotDir),
+  ]);
+  return sameFingerprint(data, copy) ? newest : undefined;
+}
+
+// Every entry a snapshot copies, by path: undefined for a folder, else the file's size and
+// modification time.
+type SnapshotFingerprint = Map<string, { size: number; mtimeMs: number } | undefined>;
+
+async function snapshotFingerprint(root: string): Promise<SnapshotFingerprint> {
+  const fingerprint: SnapshotFingerprint = new Map();
+  for (const entry of snapshotEntries) {
+    const path = join(root, entry);
+    const stats = await lstat(path).catch(() => undefined);
+    if (!stats) continue;
+    if (!stats.isDirectory()) {
+      fingerprint.set(entry, { size: stats.size, mtimeMs: stats.mtimeMs });
+      continue;
+    }
+    fingerprint.set(entry, undefined);
+    for (const child of await readdir(path, { withFileTypes: true, recursive: true })) {
+      const childPath = join(child.parentPath, child.name);
+      const name = relative(root, childPath).split(sep).join("/");
+      if (child.isDirectory()) {
+        fingerprint.set(name, undefined);
+      } else if (child.isFile()) {
+        const childStats = await stat(childPath);
+        fingerprint.set(name, { size: childStats.size, mtimeMs: childStats.mtimeMs });
+      }
+    }
+  }
+  return fingerprint;
+}
+
+// Copying a modification time goes through a floating-point number of seconds, which can move it
+// by a fraction of a millisecond either way.
+function sameFingerprint(a: SnapshotFingerprint, b: SnapshotFingerprint): boolean {
+  if (a.size !== b.size) return false;
+  for (const [name, file] of a) {
+    if (!b.has(name)) return false;
+    const other = b.get(name);
+    if (!file || !other) {
+      if (file !== other) return false;
+      continue;
+    }
+    if (file.size !== other.size || Math.abs(file.mtimeMs - other.mtimeMs) >= 1) return false;
+  }
+  return true;
 }
 
 export async function availableDiskSpace(path: string): Promise<number> {

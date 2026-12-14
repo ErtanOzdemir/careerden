@@ -165,11 +165,21 @@ database open, and it is closed again before anything is copied; the copy is wri
 migrations succeed. A fresh install has nothing to copy, and a relaunch of the same version takes
 no snapshot.
 
-The three newest pre-migration snapshots are kept and older ones deleted; other backups in the
-folder are left alone. Before copying, the backend checks that the disk has room for the copy
+A start that fails before recording the version takes a snapshot again on the next attempt,
+unless the newest snapshot is for the same update and the data has not changed since (every file
+has the same size and modification time), in which case that snapshot is reused. The three
+newest pre-migration snapshots are kept and older ones deleted, but only after a start succeeds,
+so repeated failed starts never delete a good copy; other backups in the folder are left alone. Before copying, the backend checks that the disk has room for the copy
 plus 100 MB. Without it, the start fails with a message asking the user to free up space, and
 neither migrations nor the version record are touched. Snapshot creation and pruning are logged
 to the [local log file](#local-log-file) as `data_snapshot.updated` events.
+
+Before opening the database, the backend recreates any of the standard PostgreSQL folders
+(`pg_notify`, `pg_stat`, `pg_tblspc`, and the others initdb creates) missing from an existing
+`data/pglite`. Most are empty while the app is closed, and disk cleaners or sync tools that
+remove empty folders delete them; PostgreSQL then refuses to start, which PGlite reports only as
+"PGlite failed to initialize properly". The repair is logged as a `database.folders_restored`
+warning.
 
 Copying a snapshot's contents over `data/` while the app is closed opens the app with the data
 as that version left it. Only open it with the version recorded in its `snapshot.json` or newer.

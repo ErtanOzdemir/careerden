@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   LocalDataSnapshotSpaceError,
   createLocalDataSnapshot,
+  findUnchangedLocalDataSnapshot,
   pruneLocalDataSnapshots,
   snapshotHeadroomBytes,
 } from "./local-data-snapshots.js";
@@ -115,5 +116,56 @@ describe("local data snapshots", () => {
 
   it("prunes nothing when there is no backups folder yet", async () => {
     await expect(pruneLocalDataSnapshots({ backupsDir, keep: 3 })).resolves.toEqual([]);
+  });
+
+  describe("findUnchangedLocalDataSnapshot", () => {
+    function findUnchanged(versions: { fromVersion?: string; toVersion?: string } = {}) {
+      return findUnchangedLocalDataSnapshot({
+        dataDir,
+        backupsDir,
+        fromVersion: "0.7.0",
+        toVersion: "0.8.0",
+        ...versions,
+      });
+    }
+
+    it("finds the newest snapshot of the same update while the data is unchanged", async () => {
+      await snapshot("2026-11-07T10:00:00Z");
+      const newest = await snapshot("2026-11-07T11:00:00Z");
+
+      await expect(findUnchanged()).resolves.toBe(newest.id);
+    });
+
+    it("counts empty folders, so a copy of a folder that lost them is not reused", async () => {
+      await mkdir(join(dataDir, "pglite", "pg_notify"));
+      await snapshot("2026-11-07T10:00:00Z");
+      await rm(join(dataDir, "pglite", "pg_notify"), { recursive: true });
+
+      await expect(findUnchanged()).resolves.toBeUndefined();
+    });
+
+    it("does not reuse a snapshot after the data changed", async () => {
+      await snapshot("2026-11-07T10:00:00Z");
+      const page = join(dataDir, "pglite", "base", "1");
+      await utimes(page, new Date("2026-11-08T00:00:00Z"), new Date("2026-11-08T00:00:00Z"));
+
+      await expect(findUnchanged()).resolves.toBeUndefined();
+
+      await snapshot("2026-11-08T10:00:00Z");
+      await writeFile(join(dataDir, "files", "documents", "letter.pdf"), "%PDF");
+
+      await expect(findUnchanged()).resolves.toBeUndefined();
+    });
+
+    it("does not reuse a snapshot taken for another update", async () => {
+      await snapshot("2026-11-07T10:00:00Z");
+
+      await expect(findUnchanged({ toVersion: "0.9.0" })).resolves.toBeUndefined();
+      await expect(findUnchanged({ fromVersion: "0.6.0" })).resolves.toBeUndefined();
+    });
+
+    it("finds nothing without a backups folder", async () => {
+      await expect(findUnchanged()).resolves.toBeUndefined();
+    });
   });
 });

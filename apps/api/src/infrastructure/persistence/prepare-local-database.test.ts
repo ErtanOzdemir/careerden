@@ -247,4 +247,52 @@ describe("prepareLocalDatabase", { timeout: 60_000 }, () => {
     // The restored version matches the record it carries, so no further snapshot is taken.
     await expect(snapshots()).resolves.toEqual([snapshot]);
   });
+
+  it("opens data whose empty Postgres folders were deleted outside the app", async () => {
+    const first = await launch("0.8.0");
+    await first.schema.createTable("notes", (table) => table.text("note"));
+    await first("notes").insert({ note: "kept" });
+    await close(first);
+    // Disk cleaners delete empty folders; PostgreSQL will not start without them.
+    const pgliteDir = join(dataDir, "pglite");
+    for (const folder of ["pg_notify", "pg_stat", "pg_tblspc", "pg_twophase", "pg_snapshots"]) {
+      await rm(join(pgliteDir, folder), { recursive: true, force: true });
+    }
+
+    const events: StructuredLogEntry[] = [];
+    const { db } = await prepareLocalDatabase(dataDir, policy("0.8.0"), (entry) => {
+      events.push(entry);
+    });
+    open.push(db);
+
+    await expect(db("notes").select("note")).resolves.toEqual([{ note: "kept" }]);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: "database.folders_restored",
+        fields: { folders: expect.stringContaining("pg_notify") },
+      }),
+    );
+  });
+
+  it("keeps every older snapshot while an update keeps failing", async () => {
+    for (const version of ["0.5.0", "0.6.0", "0.7.0"]) {
+      await close(await launch(version));
+    }
+    const db = await launch("0.7.0");
+    const [initial] = await db("knex_migrations").orderBy("name", "asc").limit(1).pluck("name");
+    await db("knex_migrations").where({ name: initial }).delete();
+    await close(db);
+    const before = await snapshots();
+    expect(before).toHaveLength(2);
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      await expect(launch("0.8.0")).rejects.toBeInstanceOf(LocalDatabaseStartupError);
+    }
+
+    const after = await snapshots();
+    expect(after).toEqual(expect.arrayContaining(before));
+    expect(logged.some((message) => message.startsWith("Removed old local data snapshot"))).toBe(
+      false,
+    );
+  });
 });
